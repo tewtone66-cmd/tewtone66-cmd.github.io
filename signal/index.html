@@ -224,7 +224,7 @@ function initViewer(){
     pend = []; pendLen = 0;
   }
 
-  $('go').onclick = function(){
+  $('go').onclick = async function(){
     $('go').disabled = true;
     status('در حال اتصال به فرستنده...');
     debugLog('viewerLog','در حال دریافت تنظیمات اتصال امن...');
