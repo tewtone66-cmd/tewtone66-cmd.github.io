@@ -123,10 +123,15 @@ function initSender(){
     file = e.target.files[0];
     if(!file) return;
     try{ navigator.wakeLock.request('screen').then(function(w){wake=w}).catch(function(){}); }catch(x){}
+    $('linkBox').classList.remove('hide');
+    $('link').value = 'در حال ساخت لینک...';
     if(peer) peer.destroy();
     debugLog('senderLog','شروع ساخت شناسه و اتصال به سرور علامت‌دهی PeerJS...');
     peer = new Peer(PCFG);
+    var senderReady=false;
+    var senderTimer=setTimeout(function(){if(!senderReady){debugLog('senderLog','TIMEOUT: سرور PeerJS در 20 ثانیه پاسخ نداد.');$('link').value='اتصال به سرور ناموفق بود';}},20000);
     peer.on('open', function(id){
+      senderReady=true; clearTimeout(senderTimer);
       debugLog('senderLog','PeerJS signaling OPEN؛ شناسه ساخته شد.');
       $('link').value = location.origin + '/?r=' + id;
       $('linkBox').classList.remove('hide');
