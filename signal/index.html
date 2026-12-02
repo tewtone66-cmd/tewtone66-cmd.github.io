@@ -108,7 +108,18 @@ function watchConnection(conn, prefix, logId){
     conn.dataChannel.addEventListener('error',function(){debugLog(logId,prefix+' DataChannel ERROR');});
   }
 }
-var PCFG = {host:'tewtone66-cmd-github-io.onrender.com',port:443,path:'/',secure:true,debug:2,config:{iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}]}};
+var PCFG = {host:'tewtone66-cmd-github-io.onrender.com',port:443,path:'/',secure:true,debug:2};
+
+async function loadPeerConfig(logId){
+  var response = await fetch('/ice-config', {cache:'no-store'});
+  if(!response.ok) throw new Error('TURN config HTTP '+response.status);
+  var data = await response.json();
+  if(!data || !Array.isArray(data.iceServers) || !data.iceServers.length){
+    throw new Error('TURN ICE server list is empty');
+  }
+  PCFG.config = {iceServers:data.iceServers};
+  debugLog(logId,'Metered TURN configuration loaded ('+data.iceServers.length+' ICE entries).');
+}
 
 function initSender(){
   $('senderUI').classList.remove('hide');
@@ -119,10 +130,12 @@ function initSender(){
     $('peers').innerHTML = out.join('<br>') || 'منتظر بیننده...';
   }
 
-  $('file').onchange = function(e){
+  $('file').onchange = async function(e){
     file = e.target.files[0];
     if(!file) return;
     try{ navigator.wakeLock.request('screen').then(function(w){wake=w}).catch(function(){}); }catch(x){}
+    try{ await loadPeerConfig('senderLog'); }
+    catch(err){ debugLog('senderLog','TURN configuration error: '+errorText(err)); $('link').value='خطا در دریافت تنظیمات اتصال'; $('peers').textContent='تنظیمات TURN دریافت نشد؛ بعداً دوباره تلاش کن.'; return; }
     $('linkBox').classList.remove('hide');
     $('link').value = 'در حال ساخت لینک...';
     if(peer) peer.destroy();
@@ -214,6 +227,9 @@ function initViewer(){
   $('go').onclick = function(){
     $('go').disabled = true;
     status('در حال اتصال به فرستنده...');
+    debugLog('viewerLog','در حال دریافت تنظیمات اتصال امن...');
+    try{ await loadPeerConfig('viewerLog'); }
+    catch(err){ debugLog('viewerLog','TURN configuration error: '+errorText(err)); status('تنظیمات اتصال دریافت نشد؛ دوباره تلاش کن.'); $('go').disabled=false; return; }
     debugLog('viewerLog','در حال اتصال به PeerJS signaling...');
     peer = new Peer(PCFG);
     var peerReady=false;
