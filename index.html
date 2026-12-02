@@ -17,6 +17,8 @@
   .muted{color:#999;font-size:14px}
   .ok{color:#22c55e;font-size:16px;margin-top:10px;text-align:center}
   .hide{display:none}
+  .logbox{margin-top:12px;padding:10px;background:#090909;border:1px solid #333;border-radius:8px;color:#cbd5e1;font:12px/1.7 ui-monospace,monospace;direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto}
+  .logtitle{color:#93c5fd;font-size:13px;margin:10px 0 4px}
 </style>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -33,6 +35,7 @@
     <input class="link" id="link" readonly>
     <button id="copy" style="margin-top:8px">کپی لینک</button>
     <div id="peers" class="muted" style="margin-top:12px">منتظر بیننده...</div>
+    <div class="logtitle">گزارش اتصال و خطاها</div><pre id="senderLog" class="logbox">آمادهٔ ثبت گزارش...</pre>
   </div>
 </div>
 
@@ -41,6 +44,7 @@
     <button id="go">دریافت و پخش</button>
     <div class="bar"><div id="vbar"></div></div>
     <div id="vstatus" class="muted">آماده</div>
+    <div class="logtitle">گزارش اتصال و خطاها</div><pre id="viewerLog" class="logbox">آمادهٔ ثبت گزارش...</pre>
   </div>
   <video id="video" controls playsinline class="hide"></video>
   <div id="doneMsg" class="ok hide">✅ دانلود کامل شد. فرستنده دیگه لازم نیست.</div>
@@ -50,7 +54,61 @@
 var $ = function(id){return document.getElementById(id)};
 var room = new URLSearchParams(location.search).get('r');
 function fmt(n){ return (n/1048576).toFixed(1)+' MB'; }
-var PCFG = {host:'tewtone66-cmd-github-io.onrender.com',port:443,path:'/',secure:true,config:{iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}]}};
+function debugLog(id, message){
+  var el=$(id); if(!el) return;
+  var stamp=new Date().toLocaleTimeString();
+  el.textContent += '\n['+stamp+'] '+String(message);
+  var lines=el.textContent.split('\n');
+  if(lines.length>90) el.textContent=lines.slice(-90).join('\n');
+  el.scrollTop=el.scrollHeight;
+}
+function errorText(err){
+  if(!err) return 'unknown';
+  return (err.type ? err.type+': ' : '')+(err.message || err.toString());
+}
+function watchConnection(conn, prefix, logId){
+  var attached=false;
+  function attach(){
+    var pc=conn && conn.peerConnection;
+    if(!pc || attached) return !!attached;
+    attached=true;
+    debugLog(logId,prefix+' RTCPeerConnection created');
+    function states(){
+      debugLog(logId,prefix+' WebRTC='+pc.connectionState+
+        ' | ICE='+pc.iceConnectionState+
+        ' | gathering='+pc.iceGatheringState+
+        ' | signaling='+pc.signalingState);
+    }
+    ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange'].forEach(function(ev){
+      pc.addEventListener(ev,states);
+    });
+    pc.addEventListener('icecandidateerror',function(e){
+      debugLog(logId,prefix+' ICE candidate error: code='+e.errorCode+
+        ' url='+e.url+' text='+(e.errorText||''));
+    });
+    pc.addEventListener('datachannel',function(e){
+      var ch=e.channel;
+      debugLog(logId,prefix+' DataChannel received: '+(ch.label||'unnamed'));
+      ch.addEventListener('open',function(){debugLog(logId,prefix+' DataChannel OPEN');});
+      ch.addEventListener('close',function(){debugLog(logId,prefix+' DataChannel CLOSED');});
+      ch.addEventListener('error',function(){debugLog(logId,prefix+' DataChannel ERROR');});
+    });
+    states();
+    return true;
+  }
+  if(!attach()){
+    var tries=0, timer=setInterval(function(){
+      tries++;
+      if(attach() || tries>=20) clearInterval(timer);
+    },250);
+  }
+  if(conn.dataChannel){
+    conn.dataChannel.addEventListener('open',function(){debugLog(logId,prefix+' DataChannel OPEN');});
+    conn.dataChannel.addEventListener('close',function(){debugLog(logId,prefix+' DataChannel CLOSED');});
+    conn.dataChannel.addEventListener('error',function(){debugLog(logId,prefix+' DataChannel ERROR');});
+  }
+}
+var PCFG = {host:'tewtone66-cmd-github-io.onrender.com',port:443,path:'/',secure:true,debug:2,config:{iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}]}};
 
 function initSender(){
   $('senderUI').classList.remove('hide');
@@ -66,17 +124,26 @@ function initSender(){
     if(!file) return;
     try{ navigator.wakeLock.request('screen').then(function(w){wake=w}).catch(function(){}); }catch(x){}
     if(peer) peer.destroy();
+    debugLog('senderLog','شروع ساخت شناسه و اتصال به سرور علامت‌دهی PeerJS...');
     peer = new Peer(PCFG);
     peer.on('open', function(id){
+      debugLog('senderLog','PeerJS signaling OPEN؛ شناسه ساخته شد.');
       $('link').value = location.origin + '/?r=' + id;
       $('linkBox').classList.remove('hide');
     });
-    peer.on('error', function(err){ $('peers').textContent = 'خطا: ' + err.type; });
+    peer.on('error', function(err){ debugLog('senderLog','PeerJS ERROR: '+errorText(err)); $('peers').textContent = 'خطا: ' + err.type; });
+    peer.on('disconnected', function(){debugLog('senderLog','اتصال به سرور signaling قطع شد.');});
+    peer.on('close', function(){debugLog('senderLog','Peer بسته شد.');});
     peer.on('connection', function(conn){
+      debugLog('senderLog','درخواست بیننده دریافت شد؛ peer='+conn.peer);
+      watchConnection(conn,'فرستنده','senderLog');
       var n = ++count;
       if(Object.keys(states).length >= MAX){ conn.on('open', function(){ conn.send({t:'full'}); }); return; }
-      states[n] = 'در حال اتصال...'; render();
-      conn.on('open', function(){ sendFile(conn, n); });
+      states[n] = 'در حال مذاکره WebRTC...'; render();
+      var opened=false;
+      var connectTimer=setTimeout(function(){if(!opened){states[n]='مهلت اتصال تمام شد؛ WebRTC باز نشد';render();debugLog('senderLog','TIMEOUT: DataConnection بعد از 30 ثانیه OPEN نشد.');}},30000);
+      conn.on('open', function(){ opened=true; clearTimeout(connectTimer); debugLog('senderLog','DataConnection OPEN؛ شروع ارسال فایل.'); sendFile(conn, n); });
+      conn.on('error',function(err){clearTimeout(connectTimer);states[n]='خطای اتصال: '+errorText(err);render();debugLog('senderLog','DataConnection ERROR: '+errorText(err));});
       conn.on('data', function(d){
         if(d && d.t==='ok'){
           states[n] = 'تموم شد ✅ دریافت کامل انجام شد'; render();
@@ -84,7 +151,7 @@ function initSender(){
           if(all){ try{wake&&wake.release()}catch(x){} alert('تموم شد، می‌تونی بری'); }
         }
       });
-      conn.on('close', function(){ if(states[n] && states[n].indexOf('تموم')<0){ states[n]='قطع شد'; render(); } });
+      conn.on('close', function(){ clearTimeout(connectTimer); debugLog('senderLog','DataConnection CLOSED برای بیننده '+n); if(states[n] && states[n].indexOf('تموم')<0){ states[n]='قطع شد'; render(); } });
     });
   };
 
@@ -142,18 +209,29 @@ function initViewer(){
   $('go').onclick = function(){
     $('go').disabled = true;
     status('در حال اتصال به فرستنده...');
+    debugLog('viewerLog','در حال اتصال به PeerJS signaling...');
     peer = new Peer(PCFG);
+    var peerReady=false;
+    var peerTimer=setTimeout(function(){if(!peerReady){debugLog('viewerLog','TIMEOUT: اتصال به سرور PeerJS برقرار نشد.');status('اتصال به سرور برقرار نشد؛ شبکه یا فیلترشکن را بررسی کن.');$('go').disabled=false;}},20000);
     peer.on('error', function(err){
+      debugLog('viewerLog','PeerJS ERROR: '+errorText(err));
       status(err.type==='peer-unavailable' ? 'فرستنده الان آنلاین نیست.' : 'خطا: '+err.type);
       $('go').disabled = false;
     });
+    peer.on('disconnected',function(){debugLog('viewerLog','اتصال signaling قطع شد.');});
     peer.on('open', function(){
+      peerReady=true; clearTimeout(peerTimer); debugLog('viewerLog','PeerJS signaling OPEN؛ درخواست اتصال به فرستنده ارسال شد.');
       var conn = peer.connect(room, {reliable:true});
+      watchConnection(conn,'بیننده','viewerLog');
+      var dataOpened=false;
+      var dataTimer=setTimeout(function(){if(!dataOpened){debugLog('viewerLog','TIMEOUT: کانال داده پس از 35 ثانیه باز نشد.');status('ارتباط مستقیم با فرستنده برقرار نشد؛ گزارش پایین را بررسی کن.');$('go').disabled=false;}},35000);
+      conn.on('open',function(){dataOpened=true;clearTimeout(dataTimer);debugLog('viewerLog','DataConnection OPEN؛ آماده دریافت فایل.');status('اتصال برقرار شد؛ منتظر اطلاعات فایل...');});
+      conn.on('error',function(err){clearTimeout(dataTimer);debugLog('viewerLog','DataConnection ERROR: '+errorText(err));status('خطای کانال داده: '+errorText(err));$('go').disabled=false;});
       conn.on('data', function(d){
         if(d && d.t){
           if(d.t==='full'){ status('ظرفیت پر است، بعداً امتحان کن.'); $('go').disabled=false; }
           else if(d.t==='meta'){
-            meta=d; chunks=[]; got=0; status('در حال دریافت...');
+            meta=d; chunks=[]; got=0; debugLog('viewerLog','اطلاعات فایل دریافت شد: '+meta.name+' ('+fmt(meta.size)+')'); status('در حال دریافت...');
             if(swReady && navigator.serviceWorker.controller){
               useSW = true;
               navigator.serviceWorker.controller.postMessage({t:'init', id:sid, size:meta.size, type:meta.type});
@@ -192,6 +270,7 @@ function initViewer(){
             };
             if(useSW && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({t:'drop', id:sid});
             $('vbar').style.width = '100%';
+            debugLog('viewerLog','انتقال کامل شد؛ حجم دریافت‌شده '+fmt(got));
             status('دریافت ۱۰۰٪ انجام شد.');
             $('doneMsg').textContent = '✅ دانلود کامل شد. فرستنده دیگه لازم نیست.';
             $('doneMsg').style.color = '#22c55e';
@@ -209,7 +288,7 @@ function initViewer(){
           status((useSW ? 'در حال دریافت و پخش: ' : 'در حال دریافت: ') + fmt(got)+' از '+fmt(meta.size));
         }
       });
-      conn.on('close', function(){ if(!finished){ status('اتصال قطع شد. دوباره امتحان کن.'); $('go').disabled=false; } });
+      conn.on('close', function(){clearTimeout(dataTimer);debugLog('viewerLog','DataConnection CLOSED'); if(!finished){ status('اتصال قطع شد. دوباره امتحان کن.'); $('go').disabled=false; } });
     });
   };
 }
