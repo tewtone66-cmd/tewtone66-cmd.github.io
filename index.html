@@ -50,7 +50,7 @@
 var $ = function(id){return document.getElementById(id)};
 var room = new URLSearchParams(location.search).get('r');
 function fmt(n){ return (n/1048576).toFixed(1)+' MB'; }
-var PCFG = {config:{iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}]}};
+var PCFG = {host:'tewtone66-cmd-github-io.onrender.com',port:443,path:'/',secure:true,config:{iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}]}};
 
 function initSender(){
   $('senderUI').classList.remove('hide');
