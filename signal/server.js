@@ -34,8 +34,13 @@ const server = http.createServer(app);
 const peerServer = ExpressPeerServer(server, {
   path: '/',
   proxied: true,
-  allow_discovery: false
+  allow_discovery: false,
+  alive_timeout: 120000,
+  expire_timeout: 15000,
+  debug: true
 });
+peerServer.on('connection', client => console.log('[PeerServer] connected:', client.getId()));
+peerServer.on('disconnect', client => console.log('[PeerServer] disconnected:', client.getId()));
 app.use('/', peerServer);
 
 const port = process.env.PORT || 9000;
