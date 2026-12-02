@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>انتقال ویدیو</title>
+<style>
+  body{font-family:system-ui,Tahoma,sans-serif;background:#111;color:#eee;margin:0 auto;padding:16px;max-width:560px}
+  h1{font-size:20px}
+  .card{background:#1c1c1c;border-radius:12px;padding:16px;margin:12px 0}
+  button{background:#3b82f6;color:#fff;border:0;border-radius:8px;padding:12px 18px;width:100%;font-size:16px}
+  button:disabled{opacity:.5}
+  .bar{height:10px;background:#333;border-radius:6px;overflow:hidden;margin:8px 0}
+  .bar>div{height:100%;width:0;background:#22c55e}
+  input.link{width:100%;box-sizing:border-box;padding:10px;background:#111;color:#eee;border:1px solid #333;border-radius:8px;direction:ltr}
+  video{width:100%;border-radius:10px;background:#000}
+  .muted{color:#999;font-size:14px}
+  .ok{color:#22c55e;font-size:16px;margin-top:10px;text-align:center}
+  .hide{display:none}
+</style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+<h1>انتقال ویدیو (بدون آپلود روی سرور)</h1>
+
+<div id="senderUI" class="hide">
+  <div class="card">
+    <input type="file" id="file" accept="video/*">
+    <p class="muted">فایل فقط توی مرورگر خودت می‌مونه. تا وقتی بیننده کامل دریافت نکرده این صفحه رو باز و صفحه رو روشن نگه دار.</p>
+  </div>
+  <div id="linkBox" class="card hide">
+    <div>لینک رو برای بیننده بفرست:</div>
+    <input class="link" id="link" readonly>
+    <button id="copy" style="margin-top:8px">کپی لینک</button>
+    <div id="peers" class="muted" style="margin-top:12px">منتظر بیننده...</div>
+  </div>
+</div>
+
+<div id="viewerUI" class="hide">
+  <div class="card">
+    <button id="go">دریافت و پخش</button>
+    <div class="bar"><div id="vbar"></div></div>
+    <div id="vstatus" class="muted">آماده</div>
+  </div>
+  <video id="video" controls playsinline class="hide"></video>
+  <div id="doneMsg" class="ok hide">✅ دانلود کامل شد. فرستنده دیگه لازم نیست.</div>
+</div>
+
+<script>
+var $ = function(id){return document.getElementById(id)};
+var room = new URLSearchParams(location.search).get('r');
+function fmt(n){ return (n/1048576).toFixed(1)+' MB'; }
+var PCFG = {config:{iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}]}};
+
+function initSender(){
+  $('senderUI').classList.remove('hide');
+  var file=null, peer=null, wake=null, states={}, CH=16384, MAX=3, count=0;
+
+  function render(){
+    var out=[]; Object.keys(states).forEach(function(k){ out.push('بیننده '+k+': '+states[k]); });
+    $('peers').innerHTML = out.join('<br>') || 'منتظر بیننده...';
+  }
+
+  $('file').onchange = function(e){
+    file = e.target.files[0];
+    if(!file) return;
+    try{ navigator.wakeLock.request('screen').then(function(w){wake=w}).catch(function(){}); }catch(x){}
+    if(peer) peer.destroy();
+    peer = new Peer(PCFG);
+    peer.on('open', function(id){
+      $('link').value = location.origin + '/?r=' + id;
+      $('linkBox').classList.remove('hide');
+    });
+    peer.on('error', function(err){ $('peers').textContent = 'خطا: ' + err.type; });
+    peer.on('connection', function(conn){
+      var n = ++count;
+      if(Object.keys(states).length >= MAX){ conn.on('open', function(){ conn.send({t:'full'}); }); return; }
+      states[n] = 'در حال اتصال...'; render();
+      conn.on('open', function(){ sendFile(conn, n); });
+      conn.on('data', function(d){
+        if(d && d.t==='ok'){
+          states[n] = 'تموم شد ✅ دریافت کامل انجام شد'; render();
+          var all = Object.keys(states).every(function(k){ return states[k].indexOf('تموم')>=0; });
+          if(all){ try{wake&&wake.release()}catch(x){} alert('تموم شد، می‌تونی بری'); }
+        }
+      });
+      conn.on('close', function(){ if(states[n] && states[n].indexOf('تموم')<0){ states[n]='قطع شد'; render(); } });
+    });
+  };
+
+  $('copy').onclick = function(){
+    $('link').select();
+    try{ navigator.clipboard.writeText($('link').value); }catch(x){ document.execCommand('copy'); }
+    $('copy').textContent = 'کپی شد';
+  };
+
+  function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+
+  async function sendFile(conn, n){
+    var dc = conn.dataChannel;
+    conn.send({t:'meta', name:file.name, size:file.size, type:(file.type==='video/webm'?'video/webm':'video/mp4')});
+    var BLOCK = 262144;
+    for(var off=0; off<file.size; off+=BLOCK){
+      var block = await file.slice(off, off+BLOCK).arrayBuffer();
+      for(var i=0; i<block.byteLength; i+=CH){
+        if(!conn.open) return;
+        while(dc && dc.bufferedAmount > (4<<20)){ await wait(30); if(!conn.open) return; }
+        conn.send(block.slice(i, i+CH));
+      }
+      states[n] = 'در حال ارسال: ' + Math.min(100, Math.floor((off+BLOCK)/file.size*100)) + '%';
+      render();
+    }
+    conn.send({t:'done'});
+    states[n] = 'ارسال شد، منتظر تأیید...'; render();
+  }
+}
+
+function initViewer(){
+  $('viewerUI').classList.remove('hide');
+  var chunks=[], meta=null, got=0, finished=false, peer=null;
+  var swReady=false, useSW=false, pend=[], pendLen=0, sid='v'+Date.now();
+  function status(t){ $('vstatus').textContent = t; }
+
+  // آماده کردن Service Worker برای پخش هم‌زمان با دانلود
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.register('/sw.js')
+      .then(function(){ return navigator.serviceWorker.ready; })
+      .then(function(){
+        if(navigator.serviceWorker.controller) swReady = true;
+        else navigator.serviceWorker.addEventListener('controllerchange', function(){ swReady = true; });
+      }).catch(function(){});
+  }
+
+  function flush(){
+    if(!pendLen || !navigator.serviceWorker.controller) { pend=[]; pendLen=0; return; }
+    var u = new Uint8Array(pendLen), pos = 0;
+    pend.forEach(function(b){ u.set(new Uint8Array(b), pos); pos += b.byteLength; });
+    navigator.serviceWorker.controller.postMessage({t:'chunk', id:sid, buf:u.buffer}, [u.buffer]);
+    pend = []; pendLen = 0;
+  }
+
+  $('go').onclick = function(){
+    $('go').disabled = true;
+    status('در حال اتصال به فرستنده...');
+    peer = new Peer(PCFG);
+    peer.on('error', function(err){
+      status(err.type==='peer-unavailable' ? 'فرستنده الان آنلاین نیست.' : 'خطا: '+err.type);
+      $('go').disabled = false;
+    });
+    peer.on('open', function(){
+      var conn = peer.connect(room, {reliable:true});
+      conn.on('data', function(d){
+        if(d && d.t){
+          if(d.t==='full'){ status('ظرفیت پر است، بعداً امتحان کن.'); $('go').disabled=false; }
+          else if(d.t==='meta'){
+            meta=d; chunks=[]; got=0; status('در حال دریافت...');
+            if(swReady && navigator.serviceWorker.controller){
+              useSW = true;
+              navigator.serviceWorker.controller.postMessage({t:'init', id:sid, size:meta.size, type:meta.type});
+              var v0 = $('video');
+              v0.src = '/stream/' + sid;
+              v0.classList.remove('hide');
+              v0.play().catch(function(){});
+              v0.onerror = function(){
+                if(!finished){
+                  useSW = false; v0.onerror = null; v0.removeAttribute('src'); v0.classList.add('hide');
+                  $('doneMsg').textContent = '⏳ پخش هم‌زمان برای این فایل ممکن نبود؛ دانلود ادامه داره و بعد از تموم شدن خودکار پخش می‌شه.';
+                  $('doneMsg').style.color = '#f59e0b';
+                  $('doneMsg').classList.remove('hide');
+                }
+              };
+            }
+          }
+          else if(d.t==='done'){
+            finished = true;
+            if(useSW) flush();
+            var blob = new Blob(chunks, {type: meta.type});
+            chunks = [];
+            var v = $('video');
+            var t = v.currentTime || 0, wasPaused = v.paused || !useSW;
+            v.onerror = function(){
+              var dm = $('doneMsg');
+              dm.textContent = '⚠️ مرورگر این گوشی/کامپیوتر فرمت یا کدک این ویدیو رو پشتیبانی نمی‌کنه (معمولاً H.265/HEVC یا فایل .mov). ویدیو رو به MP4 با کدک H.264 تبدیل کن و دوباره بفرست.';
+              dm.style.color = '#f59e0b';
+              dm.classList.remove('hide');
+            };
+            v.src = URL.createObjectURL(blob);
+            v.classList.remove('hide');
+            v.onloadedmetadata = function(){
+              if(useSW){ try{ v.currentTime = t; }catch(x){} if(!wasPaused) v.play().catch(function(){}); }
+              v.onloadedmetadata = null;
+            };
+            if(useSW && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({t:'drop', id:sid});
+            $('vbar').style.width = '100%';
+            status('دریافت ۱۰۰٪ انجام شد.');
+            $('doneMsg').textContent = '✅ دانلود کامل شد. فرستنده دیگه لازم نیست.';
+            $('doneMsg').style.color = '#22c55e';
+            $('doneMsg').classList.remove('hide');
+            v.play().catch(function(){});
+            conn.send({t:'ok'});
+          }
+          return;
+        }
+        chunks.push(d);
+        got += d.byteLength;
+        if(useSW){ pend.push(d); pendLen += d.byteLength; if(pendLen >= 262144) flush(); }
+        if(meta){
+          $('vbar').style.width = (got/meta.size*100).toFixed(1)+'%';
+          status((useSW ? 'در حال دریافت و پخش: ' : 'در حال دریافت: ') + fmt(got)+' از '+fmt(meta.size));
+        }
+      });
+      conn.on('close', function(){ if(!finished){ status('اتصال قطع شد. دوباره امتحان کن.'); $('go').disabled=false; } });
+    });
+  };
+}
+
+if(room) initViewer(); else initSender();
+</script>
+</body>
+</html>
