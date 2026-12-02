@@ -6,6 +6,25 @@ const { ExpressPeerServer } = require('peer');
 const app = express();
 const siteRoot = __dirname;
 
+// Provide TURN ICE servers from Render environment variables; never store credentials in GitHub.
+app.get('/ice-config', (req, res) => {
+  const username = process.env.METERED_TURN_USERNAME;
+  const credential = process.env.METERED_TURN_CREDENTIAL;
+
+  if (!username || !credential) {
+    return res.status(503).json({ error: 'TURN is not configured on the server.' });
+  }
+
+  res.set('Cache-Control', 'no-store');
+  res.json({ iceServers: [
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    { urls: 'turn:global.relay.metered.ca:80', username, credential },
+    { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username, credential },
+    { urls: 'turn:global.relay.metered.ca:443', username, credential },
+    { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username, credential }
+  ] });
+});
+
 // Serve the Render-specific site files from this service root directory.
 app.disable('x-powered-by');
 app.use(express.static(siteRoot, { index: 'index.html' }));
