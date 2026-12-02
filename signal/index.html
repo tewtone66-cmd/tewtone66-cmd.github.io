@@ -110,6 +110,29 @@ function watchConnection(conn, prefix, logId){
 }
 var PCFG = {host:'tewtone66-cmd-github-io.onrender.com',port:443,path:'/',secure:true,debug:2};
 
+function keepSignalingAlive(peer, logId){
+  var retryTimer=null, retries=0, stopped=false;
+  peer.on('open',function(){
+    retries=0;
+    if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}
+  });
+  peer.on('disconnected',function(){
+    if(stopped || retryTimer) return;
+    var delay=Math.min(30000,1000*Math.pow(2,retries++));
+    debugLog(logId,'Signaling قطع شد؛ تلاش مجدد تا '+Math.ceil(delay/1000)+' ثانیه دیگر...');
+    retryTimer=setTimeout(function(){
+      retryTimer=null;
+      if(stopped || peer.destroyed) return;
+      try{ peer.reconnect(); debugLog(logId,'درخواست اتصال مجدد به PeerJS ارسال شد.'); }
+      catch(err){ debugLog(logId,'خطای اتصال مجدد: '+errorText(err)); }
+    },delay);
+  });
+  peer.on('close',function(){
+    stopped=true;
+    if(retryTimer) clearTimeout(retryTimer);
+  });
+}
+
 async function loadPeerConfig(logId){
   var response = await fetch('/ice-config', {cache:'no-store'});
   if(!response.ok) throw new Error('TURN config HTTP '+response.status);
@@ -141,6 +164,7 @@ function initSender(){
     if(peer) peer.destroy();
     debugLog('senderLog','شروع ساخت شناسه و اتصال به سرور علامت‌دهی PeerJS...');
     peer = new Peer(PCFG);
+    keepSignalingAlive(peer,'senderLog');
     var senderReady=false;
     var senderTimer=setTimeout(function(){if(!senderReady){debugLog('senderLog','TIMEOUT: سرور PeerJS در 20 ثانیه پاسخ نداد.');$('link').value='اتصال به سرور ناموفق بود';}},20000);
     peer.on('open', function(id){
@@ -232,6 +256,7 @@ function initViewer(){
     catch(err){ debugLog('viewerLog','TURN configuration error: '+errorText(err)); status('تنظیمات اتصال دریافت نشد؛ دوباره تلاش کن.'); $('go').disabled=false; return; }
     debugLog('viewerLog','در حال اتصال به PeerJS signaling...');
     peer = new Peer(PCFG);
+    keepSignalingAlive(peer,'viewerLog');
     var peerReady=false;
     var peerTimer=setTimeout(function(){if(!peerReady){debugLog('viewerLog','TIMEOUT: اتصال به سرور PeerJS برقرار نشد.');status('اتصال به سرور برقرار نشد؛ شبکه یا فیلترشکن را بررسی کن.');$('go').disabled=false;}},20000);
     peer.on('error', function(err){
