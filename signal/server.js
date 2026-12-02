@@ -4,9 +4,9 @@ const path = require('path');
 const { ExpressPeerServer } = require('peer');
 
 const app = express();
-const siteRoot = path.resolve(__dirname, '..');
+const siteRoot = __dirname;
 
-// Serve index.html and the service worker from the same Render domain.
+// Serve the Render-specific site files from this service root directory.
 app.disable('x-powered-by');
 app.use(express.static(siteRoot, { index: 'index.html' }));
 
