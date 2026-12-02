@@ -18,10 +18,10 @@ app.get('/ice-config', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({ iceServers: [
     { urls: 'stun:stun.relay.metered.ca:80' },
-    { urls: 'turn:global.relay.metered.ca:80', username, credential },
-    { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username, credential },
-    { urls: 'turn:global.relay.metered.ca:443', username, credential },
-    { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username, credential }
+    { urls: 'turn:standard.relay.metered.ca:80', username, credential },
+    { urls: 'turn:standard.relay.metered.ca:80?transport=tcp', username, credential },
+    { urls: 'turn:standard.relay.metered.ca:443', username, credential },
+    { urls: 'turns:standard.relay.metered.ca:443?transport=tcp', username, credential }
   ] });
 });
 
